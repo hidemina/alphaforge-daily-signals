@@ -679,8 +679,15 @@ def main():
                 prev_state = json.load(f)
         except Exception:
             prev_state = {}
-    prev_held = [t for t in prev_state.get("held", []) if t in ds["close"].columns]
-    prev_stops = prev_state.get("trailing_stops", {})
+    sig_date_str = str(latest_dt.date())
+    # 同じ営業日の再実行（夕方16:20→翌朝07:05など）では前営業日の保有リストを維持し、売りサイン消失を防止
+    if prev_state.get("updated_date") == sig_date_str and "prev_held" in prev_state:
+        raw_prev_held = prev_state.get("prev_held", [])
+        prev_stops = prev_state.get("prev_trailing_stops", {})
+    else:
+        raw_prev_held = prev_state.get("held", [])
+        prev_stops = prev_state.get("trailing_stops", {})
+    prev_held = [t for t in raw_prev_held if t in ds["close"].columns]
 
     # トレイリング損切りチェック
     stop_triggered = []
@@ -864,10 +871,12 @@ def main():
         "100万円": simulate_budget_plan(rows, 1_000_000, cash_ratio=rec_cash_pct / 100.0),
     }
 
-    # 状態保存
+    # 状態保存（同日再実行用に前日保有リストも併せて保存）
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump({
-            "updated_date": str(latest_dt.date()),
+            "updated_date": sig_date_str,
+            "prev_held": prev_held,
+            "prev_trailing_stops": prev_stops,
             "held": new_held,
             "trailing_stops": new_trailing_stops,
         }, f, indent=2, ensure_ascii=False)
