@@ -172,7 +172,13 @@ def build_jp_ultimate_dataset(panels, macro_close, univ_map):
     sec_series = pd.Series(sectors)
     for w in [5, 20, 60]:
         df_r = feats[f"ret_{w}d"]
-        sec_mean = df_r.groupby(sec_series, axis=1).transform("mean")
+        sec_mean = pd.DataFrame(np.nan, index=df_r.index, columns=df_r.columns)
+        for _sec_val, _grp_cols in sec_series.groupby(sec_series).groups.items():
+            _cols = [c for c in _grp_cols if c in df_r.columns]
+            if _cols:
+                _ms = df_r[_cols].mean(axis=1)
+                for _c in _cols:
+                    sec_mean[_c] = _ms
         feats[f"sec_excess_{w}d"] = df_r - sec_mean
         feats[f"sec_mom_{w}d"] = sec_mean
 
@@ -567,7 +573,7 @@ def simulate_budget_plan(portfolio_rows, budget_jpy, cash_ratio=0.0):
     """予算（円）に対して100株単元でリアルに買える最適プランを自動生成"""
     usable = budget_jpy * (1.0 - cash_ratio)
     # 評価順 × 比率大の優先順で100株ずつ割り当て
-    ranked = sorted(portfolio_rows, key=lambda r: -(r["weight_pct"] * 0.65 + max(0, 14 - r["rank"]) * 1.4))
+    ranked = sorted(portfolio_rows, key=lambda r: (1 if r.get("earnings_warn") else 0, -(r["weight_pct"] * 0.65 + max(0, 14 - r["rank"]) * 1.4)))
     buys = []
     spent = 0.0
     # Pass 1: 優先順に最低1単元ずつ（予算内・決算警告なし優先）
@@ -619,7 +625,7 @@ def main():
 
     # 3. 市場コンディション（4段階レジーム＆推奨キャッシュ比率）
     n225 = macro_close["^N225"].dropna()
-    topix = macro_close["1306.T"].dropna()
+    topix = macro_close["1306.T"].dropna() if "1306.T" in macro_close.columns else n225
     usdjpy = macro_close["USDJPY=X"].dropna()
     sox = macro_close["^SOX"].dropna()
     vix = macro_close["^VIX"].dropna()
@@ -783,7 +789,7 @@ def main():
             "tp1": tp1_px, "tp1_pct": tp1_pct, "tp2": tp2_px, "tp2_pct": tp2_pct,
             "entry_tactic": tactic,
             "ret_1d_pct": round(r1, 1), "ret_5d_pct": round(r5, 1), "ret_20d_pct": round(r20, 1),
-            "vol20_ann_pct": round(float(ds["vol20"].loc[latest_dt, t] * np.sqrt(252) * 100), 0),
+            "vol20_ann_pct": round(float((ds["vol20"].loc[latest_dt, t] if pd.notna(ds["vol20"].loc[latest_dt, t]) else 0.025) * np.sqrt(252) * 100), 0),
         })
 
     # 本命 TOP3（決算警告なし優先・比率×順位×モデル一致度）
@@ -829,8 +835,8 @@ def main():
             "ticker": t, "name": nm, "sector": sec,
             "alpha_z": round(float(scores.loc[t]), 2),
             "close": round(cpx, 1),
-            "ret_5d_pct": round(float(ds["ret5"].loc[latest_dt, t] * 100), 1),
-            "ret_20d_pct": round(float(ds["ret20"].loc[latest_dt, t] * 100), 1),
+            "ret_5d_pct": round(float(ds["ret5"].loc[latest_dt, t] * 100) if pd.notna(ds["ret5"].loc[latest_dt, t]) else 0.0, 1),
+            "ret_20d_pct": round(float(ds["ret20"].loc[latest_dt, t] * 100) if pd.notna(ds["ret20"].loc[latest_dt, t]) else 0.0, 1),
             "short_stop": ss_px, "short_stop_pct": ss_pct,
             "short_target": st_px, "short_target_pct": st_pct,
         })
@@ -912,13 +918,9 @@ def main():
     ]
     for i_idx, r in enumerate(top3_picks, 1):
         f_txt = f"PER {r['per']}倍" if r["per"] else "PER -"
-        lines.append(
-            f"{i_idx}. **{r['ticker']} {r['name']}**［{r['sector']} / 評価{r['rank']}位 / 6モデル一致 {r['model_agree']} / ファンダ{r['funda_grade']}({f_txt})］
-"
-            f"   - 100株目安: **約{r['lot_100_man_jpy']:.1f}万円**（終値 ¥{r['close']:,.1f}）｜ 戦術: **{r['entry_tactic']}**
-"
-            f"   - 損切ライン: **¥{r['stop_loss']:,.0f}** ({r['stop_loss_pct']:+.1f}%) ｜ 第1利確: **¥{r['tp1']:,.0f}** ({r['tp1_pct']:+.1f}%) ｜ 本利確: **¥{r['tp2']:,.0f}** ({r['tp2_pct']:+.1f}%)"
-        )
+        lines.append(f"{i_idx}. **{r['ticker']} {r['name']}**［{r['sector']} / 評価{r['rank']}位 / 6モデル一致 {r['model_agree']} / ファンダ{r['funda_grade']}({f_txt})］")
+        lines.append(f"   - 100株目安: **約{r['lot_100_man_jpy']:.1f}万円**（終値 ¥{r['close']:,.1f}）｜ 戦術: **{r['entry_tactic']}**")
+        lines.append(f"   - 損切ライン: **¥{r['stop_loss']:,.0f}** ({r['stop_loss_pct']:+.1f}%) ｜ 第1利確: **¥{r['tp1']:,.0f}** ({r['tp1_pct']:+.1f}%) ｜ 本利確: **¥{r['tp2']:,.0f}** ({r['tp2_pct']:+.1f}%)")
 
     lines += [
         "",
