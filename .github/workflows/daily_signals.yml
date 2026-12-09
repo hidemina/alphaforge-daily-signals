@@ -1,0 +1,42 @@
+name: Daily Quant Signals (AlphaForge Cash 1.0x)
+
+on:
+  schedule:
+    # UTC 21:35 Mon-Fri = JST 06:35 Tue-Sat (after US market close, before JP market open)
+    - cron: '35 21 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate-signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run daily US & JP quant signals
+        run: python run_daily_signals.py
+
+      - name: Commit and push updated signals
+        run: |
+          git config user.name "alphaforge-bot"
+          git config user.email "actions@github.com"
+          git add signals/
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: update daily quant signals $(TZ=Asia/Tokyo date +%Y-%m-%d)"
+            git push
+          fi
