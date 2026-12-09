@@ -593,7 +593,7 @@ def simulate_budget_plan(portfolio_rows, budget_jpy, cash_ratio=0.0):
             spent += lot_cost
 
     if not buys:
-        return f"予算 ¥{budget_jpy:,} では単元株（100株）購入不可 → ミニ株（S株/かぶミニ）で本命TOP3に分割投資"
+        return f"予算 ¥{budget_jpy:,} では単元株（100株）購入不可 → ミニ株（S株/かぶミニ）で本命TOP5に分割投資"
     parts = [f"{b['ticker']} {b['name']} {b['shares']}株(約{b['cost']/1e4:.1f}万)" for b in buys]
     rem = budget_jpy - spent
     return " ＋ ".join(parts) + f" ＝ 計約{spent/1e4:.1f}万円（現金残 約{rem/1e4:.1f}万円）"
@@ -792,11 +792,11 @@ def main():
             "vol20_ann_pct": round(float((ds["vol20"].loc[latest_dt, t] if pd.notna(ds["vol20"].loc[latest_dt, t]) else 0.025) * np.sqrt(252) * 100), 0),
         })
 
-    # 本命 TOP3（決算警告なし優先・比率×順位×モデル一致度）
-    top3_picks = sorted(
+    # 本命 TOP5（決算警告なし優先・比率×順位×モデル一致度）
+    top5_picks = sorted(
         rows,
         key=lambda r: (1 if r["earnings_warn"] else 0, -(r["weight_pct"] * 0.65 + max(0, 14 - r["rank"]) * 1.4))
-    )[:3]
+    )[:5]
 
     # 売却シグナル一覧
     sell_rows = list(stop_triggered)
@@ -854,14 +854,12 @@ def main():
             "earnings_warn": fm.get("earnings_warn", False),
         })
 
-    # 9. 予算別シミュレーション (10万 / 30万 / 50万 / 70万 / 90万 / 100万)
+    # 9. 予算別シミュレーション (30万 / 50万 / 100万 / 300万)
     budget_plans = {
-        "10万円":  simulate_budget_plan(rows, 100_000, cash_ratio=0.0),
         "30万円":  simulate_budget_plan(rows, 300_000, cash_ratio=rec_cash_pct / 100.0 * 0.5),
         "50万円":  simulate_budget_plan(rows, 500_000, cash_ratio=rec_cash_pct / 100.0 * 0.5),
-        "70万円":  simulate_budget_plan(rows, 700_000, cash_ratio=rec_cash_pct / 100.0 * 0.75),
-        "90万円":  simulate_budget_plan(rows, 900_000, cash_ratio=rec_cash_pct / 100.0 * 0.9),
         "100万円": simulate_budget_plan(rows, 1_000_000, cash_ratio=rec_cash_pct / 100.0),
+        "300万円": simulate_budget_plan(rows, 3_000_000, cash_ratio=rec_cash_pct / 100.0),
     }
 
     # 状態保存
@@ -885,7 +883,7 @@ def main():
             "top_k": TOP_K, "keep_k": KEEP_K,
             "is_initial_run": len(prev_held) == 0,
             "new_buys": new_buys, "sell_outs": sell_rows,
-            "top3_picks": top3_picks, "portfolio": rows,
+            "top5_picks": top5_picks, "top3_picks": top5_picks[:3], "portfolio": rows,
             "budget_plans": budget_plans,
             "strong_sectors": strong_sectors, "weak_sectors": weak_sectors,
             "worst10_short_watch": worst10, "watchlist_next10": watch10,
@@ -898,7 +896,7 @@ def main():
 
     # Markdown レポート生成（見るだけで10秒で動ける最強レイアウト）
     if len(prev_held) == 0:
-        act_str = "初回構築（下の本命TOP3または全10銘柄から予算に合わせて開始）"
+        act_str = "初回構築（下の本命TOP5または全10銘柄から予算に合わせて開始）"
     elif new_buys or sell_rows:
         b_s = ", ".join([f"{t}({univ_map.get(t,(t,''))[0]})" for t in new_buys]) if new_buys else "なし"
         s_s = ", ".join([f"{s['ticker']}({s['name']}: {s['reason']})" for s in sell_rows]) if sell_rows else "なし"
@@ -916,9 +914,9 @@ def main():
         "## 🎯 今日の結論（まずここだけ見ればOK）",
         f"- **売買アクション ({latest_dt.date()} 引け基準 → 翌営業日寄り付き執行)**: {act_str}",
         "",
-        "### 🏆 迷ったらこれ！日本株 本命 TOP3（セクター分散・決算地雷回避済み）",
+        "### 🏆 迷ったらこれ！日本株 本命 TOP5（決算地雷回避済み）",
     ]
-    for i_idx, r in enumerate(top3_picks, 1):
+    for i_idx, r in enumerate(top5_picks, 1):
         f_txt = f"PER {r['per']}倍" if r["per"] else "PER -"
         lines.append(f"{i_idx}. **{r['ticker']} {r['name']}**［{r['sector']} / 評価{r['rank']}位 / 6モデル一致 {r['model_agree']} / ファンダ{r['funda_grade']}({f_txt})］")
         lines.append(f"   - 100株目安: **約{r['lot_100_man_jpy']:.1f}万円**（終値 ¥{r['close']:,.1f}）｜ 戦術: **{r['entry_tactic']}**")
