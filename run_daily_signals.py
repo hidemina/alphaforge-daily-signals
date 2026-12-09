@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
-AlphaForge Daily Quant Signal Generator (Cash 1.0x / No Leverage)
-- US 140 stocks (Top-10 Cash 1.0x, Keep <= 22 hysteresis)
-- JP 57 stocks  (Top-8  Cash 1.0x, Keep <= 18 hysteresis)
-- 4-Model Ensemble: CatBoost + LightGBM + XGBoost + Ridge
-- Strict Point-in-Time features & 22-day purged training cutoff
-- Outputs: signals/latest.md (for Muse), signals/latest.json, signals/history/YYYY-MM-DD.json
+AlphaForge Daily Quant Signal Generator v2.0 (Cash 1.0x / Ultimate Daily Briefing)
+- US 140 stocks (Top-10 Cash 1.0x, Keep <= 22 hysteresis + Trailing Stop Loss)
+- JP 57 stocks  (Top-8  Cash 1.0x, Keep <= 18 hysteresis + Trailing Stop Loss + 100-share lot price)
+- 4-Model Diverse Ensemble: CatBoost + LightGBM + XGBoost + Ridge
+- Outputs:
+  * Executive Summary (Today's Buy / Sell / Top-3 Picks)
+  * ATR-based Stop Loss (-2x ATR, capped -12%) & Take Profit (+3x ATR) per stock
+  * Weakest / Short-Watch Worst-5 Stocks (US & JP) with Short Stop Cap (+2x ATR)
+  * signals/latest.md (for Muse), signals/latest.json, signals/history/YYYY-MM-DD.json
 """
 import os
 import json
@@ -94,6 +97,14 @@ def build_cross_sectional_dataset(panels, mkt_close, is_jp=False):
     oc_ret = C / O - 1.0
     gap_ret = O / C.shift(1) - 1.0
     hl_range = (H - L) / C.replace(0, np.nan)
+
+    # 14-day ATR (True Range) for mechanical Stop Loss & Take Profit
+    prev_c = C.shift(1)
+    tr = pd.concat([(H - L).abs(), (H - prev_c).abs(), (L - prev_c).abs()], axis=0)
+    # Vectorized elementwise max for panels
+    tr_arr = np.maximum((H - L).abs().values, np.maximum((H - prev_c).abs().values, (L - prev_c).abs().values))
+    tr_df = pd.DataFrame(tr_arr, index=C.index, columns=C.columns)
+    atr14 = tr_df.rolling(14, min_periods=7).mean()
 
     dollar_vol = C * V
     dv20 = dollar_vol.rolling(20, min_periods=5).mean()
@@ -252,7 +263,7 @@ def build_cross_sectional_dataset(panels, mkt_close, is_jp=False):
 
     return {
         "X": X, "y": y_ex, "tradable": tradable.fillna(False).values,
-        "dates": dates, "tickers": tickers, "close": C, "vol20": vol20,
+        "dates": dates, "tickers": tickers, "close": C, "vol20": vol20, "atr14": atr14,
         "ret1": ret1, "ret5": feats["ret_5d"], "ret20": feats["ret_20d"]
     }
 
@@ -308,25 +319,66 @@ def train_and_predict_latest(ds, recent_days=10):
     return ens_df.iloc[-1].dropna().sort_values(ascending=False)
 
 
-def build_cash_1x_portfolio(scores, ds, state_path, top_k, keep_k, max_single_w, name_map=None):
+def calc_stop_and_target(close_px, atr_val, is_short=False):
+    atr = atr_val if (np.isfinite(atr_val) and atr_val > 0) else close_px * 0.03
+    if not is_short:
+        # Stop Loss: -2.0x ATR, bounded between -4% and -12%
+        stop_dist = np.clip(2.0 * atr, close_px * 0.04, close_px * 0.12)
+        tp_dist   = np.clip(3.0 * atr, close_px * 0.06, close_px * 0.25)
+        stop_px = close_px - stop_dist
+        tp_px   = close_px + tp_dist
+        stop_pct = -stop_dist / close_px * 100.0
+        tp_pct   = tp_dist / close_px * 100.0
+    else:
+        stop_dist = np.clip(2.0 * atr, close_px * 0.04, close_px * 0.12)
+        tp_dist   = np.clip(3.0 * atr, close_px * 0.06, close_px * 0.25)
+        stop_px = close_px + stop_dist
+        tp_px   = close_px - tp_dist
+        stop_pct = stop_dist / close_px * 100.0
+        tp_pct   = -tp_dist / close_px * 100.0
+    return round(float(stop_px), 2), round(float(stop_pct), 1), round(float(tp_px), 2), round(float(tp_pct), 1)
+
+
+def build_ultimate_portfolio(scores, ds, state_path, top_k, keep_k, max_single_w, is_jp=False, name_map=None):
     latest_dt = ds["dates"][-1]
-    prev_held = []
+    prev_state = {}
     if os.path.exists(state_path):
         try:
             with open(state_path, "r", encoding="utf-8") as f:
-                prev_held = json.load(f).get("held", [])
+                prev_state = json.load(f)
         except Exception:
-            prev_held = []
+            prev_state = {}
 
+    prev_held = prev_state.get("held", [])
+    prev_stops = prev_state.get("trailing_stops", {})  # {ticker: stop_price}
+
+    # 1. Check trailing stop triggers on previously held stocks!
+    stop_triggered = []
+    for t in prev_held:
+        if t in ds["close"].columns and t in prev_stops:
+            cur_px = float(ds["close"].loc[latest_dt, t])
+            st_px = float(prev_stops[t])
+            if np.isfinite(cur_px) and cur_px < st_px:
+                stop_triggered.append({
+                    "ticker": t,
+                    "name": name_map.get(t, t) if name_map else t,
+                    "close": round(cur_px, 2),
+                    "stop_price": round(st_px, 2),
+                    "reason": f"損切りライン割れ (終値 {cur_px:,.1f} < 損切 {st_px:,.1f})"
+                })
+    stop_set = set(x["ticker"] for x in stop_triggered)
+
+    # 2. Hysteresis selection (excluding stop-triggered names)
     keep_set = set(scores.index[:keep_k])
-    new_held = [t for t in prev_held if t in keep_set]
+    new_held = [t for t in prev_held if (t in keep_set and t not in stop_set)]
     for t in scores.index:
         if len(new_held) >= top_k:
             break
-        if t not in new_held:
+        if t not in new_held and t not in stop_set:
             new_held.append(t)
     new_held = new_held[:top_k]
 
+    # 3. Inverse-volatility + conviction weighting (Cash 1.0x = 100%)
     ref_floor = float(scores.iloc[min(len(scores) - 1, keep_k)])
     s_vals = np.maximum(scores.loc[new_held].values - ref_floor, 0.1) ** 1.2
     v_vals = ds["vol20"].loc[latest_dt, new_held].clip(lower=0.008, upper=0.12).fillna(0.025).values
@@ -339,27 +391,48 @@ def build_cash_1x_portfolio(scores, ds, state_path, top_k, keep_k, max_single_w,
     prev_set = set(prev_held)
     new_set = set(new_held)
     new_buys = [t for t in new_held if t not in prev_set]
-    sell_outs = [t for t in prev_held if t not in new_set]
+    rank_drops = [t for t in prev_held if (t not in new_set and t not in stop_set)]
 
+    # Build portfolio rows + update trailing stops (only ratchets upward!)
     rows = []
+    new_trailing_stops = {}
     for t, w in sorted(zip(new_held, raw_w), key=lambda x: -x[1]):
         rank_num = int(scores.index.get_loc(t)) + 1
+        close_px = float(ds["close"].loc[latest_dt, t])
+        atr_val = float(ds["atr14"].loc[latest_dt, t])
+        stop_px, stop_pct, tp_px, tp_pct = calc_stop_and_target(close_px, atr_val, is_short=False)
+        # Ratchet trailing stop upward if already held
+        if t in prev_stops and t not in new_buys:
+            stop_px = round(max(stop_px, float(prev_stops[t])), 2)
+            stop_pct = round((stop_px / close_px - 1.0) * 100.0, 1)
+        new_trailing_stops[t] = stop_px
+
         action = "NEW_BUY" if (prev_held and t in new_buys) else "HOLD"
-        rows.append({
+        row = {
             "ticker": t,
             "name": name_map.get(t, t) if name_map else t,
             "rank": rank_num,
             "action": action,
-            "weight_pct": round(float(w * 100), 2),
-            "alpha_z": round(float(scores.loc[t]), 3),
-            "close": round(float(ds["close"].loc[latest_dt, t]), 2),
-            "ret_1d_pct": round(float(ds["ret1"].loc[latest_dt, t] * 100), 2) if pd.notna(ds["ret1"].loc[latest_dt, t]) else 0.0,
-            "ret_5d_pct": round(float(ds["ret5"].loc[latest_dt, t] * 100), 2) if pd.notna(ds["ret5"].loc[latest_dt, t]) else 0.0,
-            "vol20_ann_pct": round(float(ds["vol20"].loc[latest_dt, t] * np.sqrt(252) * 100), 1),
-        })
+            "weight_pct": round(float(w * 100), 1),
+            "alpha_z": round(float(scores.loc[t]), 2),
+            "close": round(close_px, 1 if is_jp else 2),
+            "lot_100_man_jpy": round(close_px * 100.0 / 10000.0, 1) if is_jp else None,
+            "stop_loss": round(stop_px, 1 if is_jp else 2),
+            "stop_loss_pct": stop_pct,
+            "take_profit": round(tp_px, 1 if is_jp else 2),
+            "take_profit_pct": tp_pct,
+            "ret_1d_pct": round(float(ds["ret1"].loc[latest_dt, t] * 100), 1) if pd.notna(ds["ret1"].loc[latest_dt, t]) else 0.0,
+            "ret_5d_pct": round(float(ds["ret5"].loc[latest_dt, t] * 100), 1) if pd.notna(ds["ret5"].loc[latest_dt, t]) else 0.0,
+            "vol20_ann_pct": round(float(ds["vol20"].loc[latest_dt, t] * np.sqrt(252) * 100), 0),
+        }
+        rows.append(row)
 
-    sell_rows = []
-    for t in sell_outs:
+    # Top-3 Conviction Picks (best combination of high rank & large weight)
+    top3_picks = sorted(rows, key=lambda r: -(r["weight_pct"] * 0.6 + max(0, 12 - r["rank"]) * 1.5))[:3]
+
+    # All sell signals (trailing stop triggers + rank drops)
+    sell_rows = list(stop_triggered)
+    for t in rank_drops:
         rk = int(scores.index.get_loc(t)) + 1 if t in scores.index else 999
         sell_rows.append({
             "ticker": t,
@@ -368,18 +441,45 @@ def build_cash_1x_portfolio(scores, ds, state_path, top_k, keep_k, max_single_w,
             "reason": f"順位低下 ({rk}位 > {keep_k}位バッファ外)"
         })
 
+    # Worst-5 Weak / Short-Watch stocks (bottom of alpha score!)
+    worst_rows = []
+    bottom_5 = scores.tail(5).iloc[::-1]
+    total_n = len(scores)
+    for t in bottom_5.index:
+        close_px = float(ds["close"].loc[latest_dt, t])
+        atr_val = float(ds["atr14"].loc[latest_dt, t])
+        s_stop, s_stop_pct, s_tp, s_tp_pct = calc_stop_and_target(close_px, atr_val, is_short=True)
+        worst_rows.append({
+            "ticker": t,
+            "name": name_map.get(t, t) if name_map else t,
+            "rank": int(scores.index.get_loc(t)) + 1,
+            "total_ranked": total_n,
+            "alpha_z": round(float(scores.loc[t]), 2),
+            "close": round(close_px, 1 if is_jp else 2),
+            "ret_5d_pct": round(float(ds["ret5"].loc[latest_dt, t] * 100), 1) if pd.notna(ds["ret5"].loc[latest_dt, t]) else 0.0,
+            "short_stop_loss": round(s_stop, 1 if is_jp else 2),
+            "short_stop_pct": s_stop_pct,
+            "short_target": round(s_tp, 1 if is_jp else 2),
+            "short_target_pct": s_tp_pct,
+        })
+
+    # Watchlist next 5
     watch_rows = []
     for t in [c for c in scores.index if c not in new_set][:5]:
         watch_rows.append({
             "ticker": t,
             "name": name_map.get(t, t) if name_map else t,
             "rank": int(scores.index.get_loc(t)) + 1,
-            "alpha_z": round(float(scores.loc[t]), 3),
-            "close": round(float(ds["close"].loc[latest_dt, t]), 2),
+            "alpha_z": round(float(scores.loc[t]), 2),
+            "close": round(float(ds["close"].loc[latest_dt, t]), 1 if is_jp else 2),
         })
 
     with open(state_path, "w", encoding="utf-8") as f:
-        json.dump({"updated_date": str(latest_dt.date()), "held": new_held}, f, indent=2, ensure_ascii=False)
+        json.dump({
+            "updated_date": str(latest_dt.date()),
+            "held": new_held,
+            "trailing_stops": new_trailing_stops,
+        }, f, indent=2, ensure_ascii=False)
 
     return {
         "signal_date": str(latest_dt.date()),
@@ -388,7 +488,10 @@ def build_cash_1x_portfolio(scores, ds, state_path, top_k, keep_k, max_single_w,
         "is_initial_run": len(prev_held) == 0,
         "new_buys": new_buys,
         "sell_outs": sell_rows,
+        "stop_triggered": stop_triggered,
+        "top3_picks": top3_picks,
         "portfolio": rows,
+        "worst5_short_watch": worst_rows,
         "watchlist_next5": watch_rows,
     }
 
@@ -396,15 +499,15 @@ def build_cash_1x_portfolio(scores, ds, state_path, top_k, keep_k, max_single_w,
 def main():
     t0 = time.time()
     now_jst = datetime.now(JST)
-    print(f"[AlphaForge Daily] Starting at {now_jst.strftime('%Y-%m-%d %H:%M JST')}")
+    print(f"[AlphaForge Daily v2.0] Starting at {now_jst.strftime('%Y-%m-%d %H:%M JST')}")
 
     us_panels = download_panels(US_STOCKS)
     us_macro = download_panels(US_MACRO)
     us_ds = build_cross_sectional_dataset(us_panels, us_macro["Close"]["SPY"], is_jp=False)
     us_scores = train_and_predict_latest(us_ds)
-    us_res = build_cash_1x_portfolio(
+    us_res = build_ultimate_portfolio(
         us_scores, us_ds, os.path.join(SIGNALS_DIR, "state_us.json"),
-        top_k=10, keep_k=22, max_single_w=0.18
+        top_k=10, keep_k=22, max_single_w=0.18, is_jp=False
     )
 
     spy_c = us_macro["Close"]["SPY"].dropna()
@@ -418,16 +521,17 @@ def main():
     qqq_above_50  = bool(qqq_c.iloc[-1] > qqq_c.rolling(50).mean().iloc[-1])
 
     if vix_now >= 30 or vix_ratio >= 1.05:
-        mkt_alert = "警戒（高ボラティリティ・急落注意）"
+        mkt_signal = "🔴 警戒（高ボラ急落注意：新規買い控えめ・損切り厳守）"
     elif (not spy_above_200) and (not qqq_above_50):
-        mkt_alert = "やや警戒（弱気トレンド圏）"
+        mkt_signal = "🟡 やや警戒（弱気圏：本命3銘柄に絞り・損切り厳守）"
     else:
-        mkt_alert = "通常（強気〜中立・現物1.0x通常運用OK）"
+        mkt_signal = "🟢 通常（強気〜中立：現物1.0x通常運用OK）"
 
     market_status = {
         "us_date": str(spy_c.index[-1].date()),
         "spy_close": round(float(spy_c.iloc[-1]), 2),
         "spy_1d_pct": round(float(spy_c.pct_change().iloc[-1] * 100), 2),
+        "spy_5d_pct": round(float(spy_c.pct_change(5).iloc[-1] * 100), 2),
         "qqq_close": round(float(qqq_c.iloc[-1]), 2),
         "qqq_1d_pct": round(float(qqq_c.pct_change().iloc[-1] * 100), 2),
         "vix": round(vix_now, 2),
@@ -435,7 +539,7 @@ def main():
         "spy_vol20_ann_pct": round(spy_vol20, 1),
         "spy_above_sma200": spy_above_200,
         "qqq_above_sma50": qqq_above_50,
-        "alert_level": mkt_alert,
+        "alert_level": mkt_signal,
     }
 
     jp_panels_all = download_panels(JP_STOCKS + ["^N225"])
@@ -444,93 +548,106 @@ def main():
     jp_panels = {k: v[jp_only_cols] for k, v in jp_panels_all.items()}
     jp_ds = build_cross_sectional_dataset(jp_panels, n225_c, is_jp=True)
     jp_scores = train_and_predict_latest(jp_ds)
-    jp_res = build_cash_1x_portfolio(
+    jp_res = build_ultimate_portfolio(
         jp_scores, jp_ds, os.path.join(SIGNALS_DIR, "state_jp.json"),
-        top_k=8, keep_k=18, max_single_w=0.22, name_map=JP_NAMES
+        top_k=8, keep_k=18, max_single_w=0.22, is_jp=True, name_map=JP_NAMES
     )
     market_status["jp_date"] = str(n225_c.index[-1].date())
     market_status["nikkei225_close"] = round(float(n225_c.iloc[-1]), 1)
     market_status["nikkei225_1d_pct"] = round(float(n225_c.pct_change().iloc[-1] * 100), 2)
+    market_status["nikkei225_5d_pct"] = round(float(n225_c.pct_change(5).iloc[-1] * 100), 2)
 
     payload = {
+        "version": "2.0",
         "generated_at_jst": now_jst.strftime("%Y-%m-%d %H:%M:%S JST"),
-        "mode": "Cash 1.0x (No Leverage)",
-        "execution_rule": "引け時点シグナル -> 翌営業日始値（寄り付き）で約定想定。保有中はバッファ順位内なら継続、圏外落ちのみ入替。",
+        "mode": "Cash 1.0x + ATR StopLoss/TakeProfit + Short-Watch Worst-5",
         "market_status": market_status,
         "us": us_res,
         "jp": jp_res,
     }
 
-    latest_json_path = os.path.join(SIGNALS_DIR, "latest.json")
-    hist_json_path = os.path.join(HISTORY_DIR, f"{now_jst.strftime('%Y-%m-%d')}.json")
-    for p in [latest_json_path, hist_json_path]:
+    for p in [os.path.join(SIGNALS_DIR, "latest.json"), os.path.join(HISTORY_DIR, f"{now_jst.strftime('%Y-%m-%d')}.json")]:
         with open(p, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
 
     usd = chr(36)
+    def fmt_action_line(res, is_jp=False):
+        if res["is_initial_run"]:
+            return "初回構築（本命TOP3 または全銘柄を推奨比率で開始）"
+        buys = [f"{t}({JP_NAMES.get(t,t)})" if is_jp else t for t in res["new_buys"]]
+        sells = [f"{s['ticker']}({s['name']}: {s['reason']})" if is_jp else f"{s['ticker']}({s['reason']})" for s in res["sell_outs"]]
+        if not buys and not sells:
+            return "入れ替え・損切りなし（現在の保有をそのままキープ）"
+        return f"🆕 新規買い: {', '.join(buys) if buys else 'なし'} ／ 🔴 売却: {', '.join(sells) if sells else 'なし'}"
+
     lines = [
-        "# AlphaForge 毎朝クオンツシグナル（現物 1.0x）",
+        "# AlphaForge 最強毎朝レポート v2.0（現物 1.0x + 損切/利確 + 空売り警戒）",
         f"- **更新日時**: {payload['generated_at_jst']}",
-        "- **運用モード**: 現物 1.0x（レバレッジなし・翌営業日寄り付き約定想定）",
+        f"- **市場判定**: **{mkt_signal}**",
+        f"- **指標**: SPY {usd}{market_status['spy_close']} ({market_status['spy_1d_pct']:+.1f}% / 5日{market_status['spy_5d_pct']:+.1f}%) ｜ QQQ {usd}{market_status['qqq_close']} ({market_status['qqq_1d_pct']:+.1f}%) ｜ VIX {market_status['vix']} ｜ 日経平均 ¥{market_status['nikkei225_close']:,.0f} ({market_status['nikkei225_1d_pct']:+.1f}%)",
         "",
-        "## 1. 市場コンディション",
-        f"- **ステータス**: **{mkt_alert}**",
-        f"- **米国市場 ({market_status['us_date']})**: SPY {usd}{market_status['spy_close']} ({market_status['spy_1d_pct']:+.2f}%) / QQQ {usd}{market_status['qqq_close']} ({market_status['qqq_1d_pct']:+.2f}%)",
-        f"- **恐怖指数・ボラ**: VIX {market_status['vix']} / VIX÷VIX3M = {market_status['vix_vix3m_ratio']} / SPY 20日年率ボラ {market_status['spy_vol20_ann_pct']}%",
-        f"- **日本市場 ({market_status['jp_date']})**: 日経平均 ¥{market_status['nikkei225_close']:,.1f} ({market_status['nikkei225_1d_pct']:+.2f}%)",
+        "## 🎯 今日の結論（まずここだけ見ればOK）",
+        f"- **日本株アクション ({jp_res['signal_date']})**: {fmt_action_line(jp_res, True)}",
+        f"- **米国株アクション ({us_res['signal_date']})**: {fmt_action_line(us_res, False)}",
         "",
-        f"## 2. 米国株 現物 1.0x ポートフォリオ（基準日: {us_res['signal_date']} / 上位10銘柄・22位維持）",
+        "### 🏆 絞って買うならこれ！本命 TOP3",
+        "- **日本株 本命3銘柄**:",
     ]
-    if us_res["is_initial_run"]:
-        lines.append("- **本日のアクション**: 初回構築（下記10銘柄を推奨比率で保有開始）")
-    elif us_res["new_buys"] or us_res["sell_outs"]:
-        buys_s = ", ".join(us_res["new_buys"]) if us_res["new_buys"] else "なし"
-        sells_s = ", ".join([f"{s['ticker']}({s['current_rank']}位)" for s in us_res["sell_outs"]]) if us_res["sell_outs"] else "なし"
-        lines.append(f"- **本日の入替アクション**: 新規買い: **{buys_s}** ／ 売却: **{sells_s}**")
-    else:
-        lines.append("- **本日の入替アクション**: 銘柄入れ替えなし（全10銘柄 継続保有）")
+    for idx_i, r in enumerate(jp_res["top3_picks"], 1):
+        lines.append(f"  {idx_i}. **{r['ticker']} {r['name']}**（比率 {r['weight_pct']}% / 評価{r['rank']}位 / 100株 約**{r['lot_100_man_jpy']}万円**）→ 損切目安 **¥{r['stop_loss']:,.0f}** ({r['stop_loss_pct']:+.1f}%) ／ 利確目安 **¥{r['take_profit']:,.0f}** ({r['take_profit_pct']:+.1f}%)")
+    lines.append("- **米国株 本命3銘柄**:")
+    for idx_i, r in enumerate(us_res["top3_picks"], 1):
+        lines.append(f"  {idx_i}. **{r['ticker']}**（比率 {r['weight_pct']}% / 評価{r['rank']}位 / 終値 {usd}{r['close']:.2f}）→ 損切目安 **{usd}{r['stop_loss']:.2f}** ({r['stop_loss_pct']:+.1f}%) ／ 利確目安 **{usd}{r['take_profit']:.2f}** ({r['take_profit_pct']:+.1f}%)")
 
     lines += [
         "",
-        "| 順位 | 銘柄 | 状態 | 推奨比率 | Alpha Z | 終値(USD) | 前日比 | 5日比 | 年率ボラ |",
+        f"## 🇯🇵 日本株 現物 1.0x 全8銘柄（基準日: {jp_res['signal_date']} / 19位以下または損切割れで売却）",
+        "| 順位 | コード | 銘柄名 | 状態 | 推奨比率 | 100株目安 | 終値(円) | 損切ライン(-2ATR) | 利確目安(+3ATR) | 前日比 | 5日比 |",
+        "|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in jp_res["portfolio"]:
+        act = "🆕 新規" if r["action"] == "NEW_BUY" else "継続"
+        lines.append(f"| {r['rank']} | **{r['ticker']}** | {r['name']} | {act} | **{r['weight_pct']:.1f}%** | {r['lot_100_man_jpy']:.1f}万円 | {r['close']:,.1f} | {r['stop_loss']:,.1f} ({r['stop_loss_pct']:+.1f}%) | {r['take_profit']:,.1f} ({r['take_profit_pct']:+.1f}%) | {r['ret_1d_pct']:+.1f}% | {r['ret_5d_pct']:+.1f}% |")
+
+    lines += [
+        "",
+        "### ⚠️ 日本株 弱気・空売り警戒ワースト5（買いNG／空売り候補）",
+        "| 順位 | コード | 銘柄名 | Alpha Z | 終値(円) | 5日比 | 空売損切上限(+2ATR) | 空売目標(-3ATR) |",
+        "|---:|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for w in jp_res["worst5_short_watch"]:
+        lines.append(f"| {w['rank']}/{w['total_ranked']} | **{w['ticker']}** | {w['name']} | {w['alpha_z']:+.2f} | {w['close']:,.1f} | {w['ret_5d_pct']:+.1f}% | {w['short_stop_loss']:,.1f} ({w['short_stop_pct']:+.1f}%) | {w['short_target']:,.1f} ({w['short_target_pct']:+.1f}%) |")
+
+    lines += [
+        "",
+        f"## 🇺🇸 米国株 現物 1.0x 全10銘柄（基準日: {us_res['signal_date']} / 23位以下または損切割れで売却）",
+        "| 順位 | 銘柄 | 状態 | 推奨比率 | 終値(USD) | 損切ライン(-2ATR) | 利確目安(+3ATR) | 前日比 | 5日比 |",
         "|---:|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     for r in us_res["portfolio"]:
-        act_jp = "🆕 新規買い" if r["action"] == "NEW_BUY" else "継続"
-        lines.append(f"| {r['rank']} | **{r['ticker']}** | {act_jp} | **{r['weight_pct']:.1f}%** | {r['alpha_z']:+.2f} | {r['close']:.2f} | {r['ret_1d_pct']:+.1f}% | {r['ret_5d_pct']:+.1f}% | {r['vol20_ann_pct']:.0f}% |")
-
-    lines.append("")
-    lines.append("次点監視（米国株）: " + " / ".join([f"{w['ticker']}({w['rank']}位, Z={w['alpha_z']:+.2f})" for w in us_res["watchlist_next5"]]))
+        act = "🆕 新規" if r["action"] == "NEW_BUY" else "継続"
+        lines.append(f"| {r['rank']} | **{r['ticker']}** | {act} | **{r['weight_pct']:.1f}%** | {r['close']:.2f} | {r['stop_loss']:.2f} ({r['stop_loss_pct']:+.1f}%) | {r['take_profit']:.2f} ({r['take_profit_pct']:+.1f}%) | {r['ret_1d_pct']:+.1f}% | {r['ret_5d_pct']:+.1f}% |")
 
     lines += [
         "",
-        f"## 3. 日本株 現物 1.0x ポートフォリオ（基準日: {jp_res['signal_date']} / 上位8銘柄・18位維持）",
+        "### ⚠️ 米国株 弱気・空売り警戒ワースト5（買いNG／空売り候補）",
+        "| 順位 | 銘柄 | Alpha Z | 終値(USD) | 5日比 | 空売損切上限(+2ATR) | 空売目標(-3ATR) |",
+        "|---:|---|---:|---:|---:|---:|---:|",
     ]
-    if jp_res["is_initial_run"]:
-        lines.append("- **本日のアクション**: 初回構築（下記8銘柄を推奨比率で保有開始）")
-    elif jp_res["new_buys"] or jp_res["sell_outs"]:
-        buys_s = ", ".join([f"{t}({JP_NAMES.get(t, t)})" for t in jp_res["new_buys"]]) if jp_res["new_buys"] else "なし"
-        sells_s = ", ".join([f"{s['ticker']}({s['name']}, {s['current_rank']}位)" for s in jp_res["sell_outs"]]) if jp_res["sell_outs"] else "なし"
-        lines.append(f"- **本日の入替アクション**: 新規買い: **{buys_s}** ／ 売却: **{sells_s}**")
-    else:
-        lines.append("- **本日の入替アクション**: 銘柄入れ替えなし（全8銘柄 継続保有）")
+    for w in us_res["worst5_short_watch"]:
+        lines.append(f"| {w['rank']}/{w['total_ranked']} | **{w['ticker']}** | {w['alpha_z']:+.2f} | {w['close']:.2f} | {w['ret_5d_pct']:+.1f}% | {w['short_stop_loss']:.2f} ({w['short_stop_pct']:+.1f}%) | {w['short_target']:.2f} ({w['short_target_pct']:+.1f}%) |")
 
     lines += [
         "",
-        "| 順位 | コード | 銘柄名 | 状態 | 推奨比率 | Alpha Z | 終値(円) | 前日比 | 5日比 | 年率ボラ |",
-        "|---:|---|---|---|---:|---:|---:|---:|---:|---:|",
+        "### 👀 次点監視（繰り上げ候補）",
+        "- 日本株: " + " / ".join([f"{w['ticker']} {w['name']}({w['rank']}位)" for w in jp_res["watchlist_next5"]]),
+        "- 米国株: " + " / ".join([f"{w['ticker']}({w['rank']}位)" for w in us_res["watchlist_next5"]]),
     ]
-    for r in jp_res["portfolio"]:
-        act_jp = "🆕 新規買い" if r["action"] == "NEW_BUY" else "継続"
-        lines.append(f"| {r['rank']} | **{r['ticker']}** | {r['name']} | {act_jp} | **{r['weight_pct']:.1f}%** | {r['alpha_z']:+.2f} | {r['close']:,.1f} | {r['ret_1d_pct']:+.1f}% | {r['ret_5d_pct']:+.1f}% | {r['vol20_ann_pct']:.0f}% |")
-
-    lines.append("")
-    lines.append("次点監視（日本株）: " + " / ".join([f"{w['ticker']} {w['name']}({w['rank']}位, Z={w['alpha_z']:+.2f})" for w in jp_res["watchlist_next5"]]))
 
     with open(os.path.join(SIGNALS_DIR, "latest.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
-    print(f"[AlphaForge Daily] Completed successfully in {time.time() - t0:.1f}s")
+    print(f"[AlphaForge Daily v2.0] Completed successfully in {time.time() - t0:.1f}s")
 
 
 if __name__ == "__main__":
