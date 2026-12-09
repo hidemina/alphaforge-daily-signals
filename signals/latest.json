@@ -1,0 +1,351 @@
+{
+  "generated_at_jst": "2026-12-09 15:18:48 JST",
+  "mode": "Cash 1.0x (No Leverage)",
+  "execution_rule": "引け時点シグナル -> 翌営業日始値（寄り付き）で約定想定。保有中はバッファ順位内なら継続、圏外落ちのみ入替。",
+  "market_status": {
+    "us_date": "2026-12-08",
+    "spy_close": 724.36,
+    "spy_1d_pct": 0.45,
+    "qqq_close": 649.73,
+    "qqq_1d_pct": 0.86,
+    "vix": 21.83,
+    "vix_vix3m_ratio": 0.957,
+    "spy_vol20_ann_pct": 26.5,
+    "spy_above_sma200": false,
+    "qqq_above_sma50": false,
+    "alert_level": "やや警戒（弱気トレンド圏）",
+    "jp_date": "2026-12-09",
+    "nikkei225_close": 59365.7,
+    "nikkei225_1d_pct": -1.08
+  },
+  "us": {
+    "signal_date": "2026-12-08",
+    "top_k": 10,
+    "keep_k": 22,
+    "is_initial_run": true,
+    "new_buys": [
+      "EMR",
+      "FCX",
+      "PANW",
+      "NEM",
+      "GM",
+      "SLB",
+      "VST",
+      "CEG",
+      "URI",
+      "SNPS"
+    ],
+    "sell_outs": [],
+    "portfolio": [
+      {
+        "ticker": "EMR",
+        "name": "EMR",
+        "rank": 1,
+        "action": "HOLD",
+        "weight_pct": 18.0,
+        "alpha_z": 1.922,
+        "close": 161.98,
+        "ret_1d_pct": -0.68,
+        "ret_5d_pct": -4.83,
+        "vol20_ann_pct": 38.1
+      },
+      {
+        "ticker": "GM",
+        "name": "GM",
+        "rank": 5,
+        "action": "HOLD",
+        "weight_pct": 15.64,
+        "alpha_z": 1.665,
+        "close": 83.71,
+        "ret_1d_pct": -0.76,
+        "ret_5d_pct": -2.01,
+        "vol20_ann_pct": 35.0
+      },
+      {
+        "ticker": "SLB",
+        "name": "SLB",
+        "rank": 6,
+        "action": "HOLD",
+        "weight_pct": 14.87,
+        "alpha_z": 1.582,
+        "close": 48.12,
+        "ret_1d_pct": 1.63,
+        "ret_5d_pct": -2.36,
+        "vol20_ann_pct": 31.5
+      },
+      {
+        "ticker": "FCX",
+        "name": "FCX",
+        "rank": 2,
+        "action": "HOLD",
+        "weight_pct": 11.85,
+        "alpha_z": 1.874,
+        "close": 52.81,
+        "ret_1d_pct": 0.51,
+        "ret_5d_pct": 0.74,
+        "vol20_ann_pct": 63.5
+      },
+      {
+        "ticker": "NEM",
+        "name": "NEM",
+        "rank": 4,
+        "action": "HOLD",
+        "weight_pct": 10.91,
+        "alpha_z": 1.722,
+        "close": 111.36,
+        "ret_1d_pct": -1.03,
+        "ret_5d_pct": 4.99,
+        "vol20_ann_pct": 55.2
+      },
+      {
+        "ticker": "PANW",
+        "name": "PANW",
+        "rank": 3,
+        "action": "HOLD",
+        "weight_pct": 7.99,
+        "alpha_z": 1.752,
+        "close": 471.11,
+        "ret_1d_pct": 3.51,
+        "ret_5d_pct": 18.5,
+        "vol20_ann_pct": 78.9
+      },
+      {
+        "ticker": "VST",
+        "name": "VST",
+        "rank": 7,
+        "action": "HOLD",
+        "weight_pct": 5.93,
+        "alpha_z": 1.384,
+        "close": 131.05,
+        "ret_1d_pct": 1.42,
+        "ret_5d_pct": 0.03,
+        "vol20_ann_pct": 48.8
+      },
+      {
+        "ticker": "CEG",
+        "name": "CEG",
+        "rank": 8,
+        "action": "HOLD",
+        "weight_pct": 5.24,
+        "alpha_z": 1.381,
+        "close": 240.12,
+        "ret_1d_pct": -1.28,
+        "ret_5d_pct": -5.25,
+        "vol20_ann_pct": 54.9
+      },
+      {
+        "ticker": "URI",
+        "name": "URI",
+        "rank": 9,
+        "action": "HOLD",
+        "weight_pct": 5.16,
+        "alpha_z": 1.366,
+        "close": 1127.06,
+        "ret_1d_pct": -0.7,
+        "ret_5d_pct": 0.5,
+        "vol20_ann_pct": 53.2
+      },
+      {
+        "ticker": "SNPS",
+        "name": "SNPS",
+        "rank": 10,
+        "action": "HOLD",
+        "weight_pct": 4.41,
+        "alpha_z": 1.326,
+        "close": 419.81,
+        "ret_1d_pct": 4.98,
+        "ret_5d_pct": -3.7,
+        "vol20_ann_pct": 54.6
+      }
+    ],
+    "watchlist_next5": [
+      {
+        "ticker": "FTNT",
+        "name": "FTNT",
+        "rank": 11,
+        "alpha_z": 1.287,
+        "close": 184.56
+      },
+      {
+        "ticker": "CDNS",
+        "name": "CDNS",
+        "rank": 12,
+        "alpha_z": 1.284,
+        "close": 307.0
+      },
+      {
+        "ticker": "AMD",
+        "name": "AMD",
+        "rank": 13,
+        "alpha_z": 1.201,
+        "close": 418.96
+      },
+      {
+        "ticker": "ANET",
+        "name": "ANET",
+        "rank": 14,
+        "alpha_z": 1.142,
+        "close": 193.62
+      },
+      {
+        "ticker": "MU",
+        "name": "MU",
+        "rank": 15,
+        "alpha_z": 1.08,
+        "close": 665.15
+      }
+    ]
+  },
+  "jp": {
+    "signal_date": "2026-12-09",
+    "top_k": 8,
+    "keep_k": 18,
+    "is_initial_run": true,
+    "new_buys": [
+      "6629.T",
+      "7003.T",
+      "5020.T",
+      "6526.T",
+      "6301.T",
+      "6723.T",
+      "5802.T",
+      "8053.T"
+    ],
+    "sell_outs": [],
+    "portfolio": [
+      {
+        "ticker": "5020.T",
+        "name": "ENEOS",
+        "rank": 3,
+        "action": "HOLD",
+        "weight_pct": 22.0,
+        "alpha_z": 0.932,
+        "close": 1210.5,
+        "ret_1d_pct": -2.42,
+        "ret_5d_pct": -3.08,
+        "vol20_ann_pct": 31.2
+      },
+      {
+        "ticker": "6629.T",
+        "name": "テクノホライゾン",
+        "rank": 1,
+        "action": "HOLD",
+        "weight_pct": 18.41,
+        "alpha_z": 1.283,
+        "close": 967.0,
+        "ret_1d_pct": -1.33,
+        "ret_5d_pct": -0.1,
+        "vol20_ann_pct": 64.3
+      },
+      {
+        "ticker": "6301.T",
+        "name": "コマツ",
+        "rank": 5,
+        "action": "HOLD",
+        "weight_pct": 17.84,
+        "alpha_z": 0.848,
+        "close": 6081.0,
+        "ret_1d_pct": -0.34,
+        "ret_5d_pct": 0.0,
+        "vol20_ann_pct": 35.1
+      },
+      {
+        "ticker": "7003.T",
+        "name": "三井E&S",
+        "rank": 2,
+        "action": "HOLD",
+        "weight_pct": 12.25,
+        "alpha_z": 0.98,
+        "close": 3503.0,
+        "ret_1d_pct": 0.09,
+        "ret_5d_pct": 1.39,
+        "vol20_ann_pct": 64.5
+      },
+      {
+        "ticker": "8053.T",
+        "name": "住友商事",
+        "rank": 8,
+        "action": "HOLD",
+        "weight_pct": 9.65,
+        "alpha_z": 0.616,
+        "close": 1614.5,
+        "ret_1d_pct": -0.95,
+        "ret_5d_pct": -1.52,
+        "vol20_ann_pct": 37.2
+      },
+      {
+        "ticker": "6526.T",
+        "name": "ソシオネクスト",
+        "rank": 4,
+        "action": "HOLD",
+        "weight_pct": 7.65,
+        "alpha_z": 0.9,
+        "close": 1708.0,
+        "ret_1d_pct": -1.7,
+        "ret_5d_pct": 1.61,
+        "vol20_ann_pct": 90.2
+      },
+      {
+        "ticker": "6723.T",
+        "name": "ルネサス",
+        "rank": 6,
+        "action": "HOLD",
+        "weight_pct": 6.62,
+        "alpha_z": 0.741,
+        "close": 2695.5,
+        "ret_1d_pct": -3.34,
+        "ret_5d_pct": -4.67,
+        "vol20_ann_pct": 75.7
+      },
+      {
+        "ticker": "5802.T",
+        "name": "住友電工",
+        "rank": 7,
+        "action": "HOLD",
+        "weight_pct": 5.58,
+        "alpha_z": 0.675,
+        "close": 1467.5,
+        "ret_1d_pct": -1.68,
+        "ret_5d_pct": -2.13,
+        "vol20_ann_pct": 76.2
+      }
+    ],
+    "watchlist_next5": [
+      {
+        "ticker": "6954.T",
+        "name": "ファナック",
+        "rank": 9,
+        "alpha_z": 0.573,
+        "close": 5617.0
+      },
+      {
+        "ticker": "6920.T",
+        "name": "レーザーテック",
+        "rank": 10,
+        "alpha_z": 0.482,
+        "close": 36540.0
+      },
+      {
+        "ticker": "7013.T",
+        "name": "IHI",
+        "rank": 11,
+        "alpha_z": 0.379,
+        "close": 2608.0
+      },
+      {
+        "ticker": "7011.T",
+        "name": "三菱重工",
+        "rank": 12,
+        "alpha_z": 0.352,
+        "close": 3026.0
+      },
+      {
+        "ticker": "6098.T",
+        "name": "リクルート",
+        "rank": 13,
+        "alpha_z": 0.344,
+        "close": 17685.0
+      }
+    ]
+  }
+}
