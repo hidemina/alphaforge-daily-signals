@@ -593,7 +593,7 @@ def simulate_budget_plan(portfolio_rows, budget_jpy, cash_ratio=0.0):
             spent += lot_cost
 
     if not buys:
-        return f"予算 ¥{budget_jpy:,} では単元株（100株）購入不可 → ミニ株（S株/かぶミニ）で本命TOP5に分割投資"
+        return f"予算 ¥{budget_jpy:,} では単元株（100株）購入不可 → ミニ株（S株/かぶミニ）で本命TOP3に分割投資"
     parts = [f"{b['ticker']} {b['name']} {b['shares']}株(約{b['cost']/1e4:.1f}万)" for b in buys]
     rem = budget_jpy - spent
     return " ＋ ".join(parts) + f" ＝ 計約{spent/1e4:.1f}万円（現金残 約{rem/1e4:.1f}万円）"
@@ -792,11 +792,11 @@ def main():
             "vol20_ann_pct": round(float((ds["vol20"].loc[latest_dt, t] if pd.notna(ds["vol20"].loc[latest_dt, t]) else 0.025) * np.sqrt(252) * 100), 0),
         })
 
-    # 本命 TOP5（決算警告なし優先・比率×順位×モデル一致度）
-    top5_picks = sorted(
+    # 本命 TOP3（決算警告なし優先・比率×順位×モデル一致度）
+    top3_picks = sorted(
         rows,
         key=lambda r: (1 if r["earnings_warn"] else 0, -(r["weight_pct"] * 0.65 + max(0, 14 - r["rank"]) * 1.4))
-    )[:5]
+    )[:3]
 
     # 売却シグナル一覧
     sell_rows = list(stop_triggered)
@@ -883,7 +883,7 @@ def main():
             "top_k": TOP_K, "keep_k": KEEP_K,
             "is_initial_run": len(prev_held) == 0,
             "new_buys": new_buys, "sell_outs": sell_rows,
-            "top5_picks": top5_picks, "top3_picks": top5_picks[:3], "portfolio": rows,
+            "top3_picks": top3_picks, "portfolio": rows,
             "budget_plans": budget_plans,
             "strong_sectors": strong_sectors, "weak_sectors": weak_sectors,
             "worst10_short_watch": worst10, "watchlist_next10": watch10,
@@ -894,42 +894,62 @@ def main():
         with open(p, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
 
-    # Markdown レポート生成（見るだけで10秒で動ける最強レイアウト）
-    if len(prev_held) == 0:
-        act_str = "初回構築（下の本命TOP5または全10銘柄から予算に合わせて開始）"
-    elif new_buys or sell_rows:
-        b_s = ", ".join([f"{t}({univ_map.get(t,(t,''))[0]})" for t in new_buys]) if new_buys else "なし"
-        s_s = ", ".join([f"{s['ticker']}({s['name']}: {s['reason']})" for s in sell_rows]) if sell_rows else "なし"
-        act_str = f"🆕 新規買い: **{b_s}** ／ 🔴 売却: **{s_s}**"
+    # Markdown レポート生成（スマホ1画面で5秒で読めるスッキリ型＋詳細は折りたたみ）
+    if ("🔴" in regime_label) or ("🔴" in health["status"]):
+        conclusion_line = "⚠️ 今日は守り優先・新規買いは最小限または見送り推奨"
+    elif ("🟡" in regime_label) or ("🟡" in health["status"]):
+        conclusion_line = "🟡 やや慎重相場・本命TOP5から押し目中心に少額エントリー"
     else:
-        act_str = "銘柄入れ替え・損切りなし（現在の保有をそのままキープ）"
+        conclusion_line = "🟢 攻め相場・本命TOP5を中心に通常ルールでエントリーOK"
+
+    reg_short = regime_label.split("（")[0]
+    hlth_short = health["status"].split("（")[0]
+    upd_short = now_jst.strftime("%m/%d %H:%M JST")
 
     lines = [
-        "# 🇯🇵 AlphaForge-JP Ultimate v4.0（日本株特化・最強売買レポート）",
-        f"- **更新日時**: {payload['generated_at_jst']}（対象: 日経225＋テーマ株 **{len(ds['tickers'])}銘柄** × **{ds['n_features']}特徴量** × **6異種モデル**）",
-        f"- **地合い判定**: **{regime_label}**（推奨キャッシュ目安: **{rec_cash_pct}%**）",
-        f"- **モデル健康診断（直近OOS {health.get('eval_window','-')}）**: {health['status']}（RankIC={health['rank_ic_20d']:+.4f} / 上位10銘柄20日超過={health['top10_excess_20d_pct']:+.2f}%）",
-        f"- **外部環境**: 日経平均 **¥{market_status['nikkei225']:,.0f}** ({market_status['nikkei225_1d_pct']:+.1f}% / 5日{market_status['nikkei225_5d_pct']:+.1f}%) ｜ ドル円 **¥{market_status['usdjpy']:.2f}** (5日{market_status['usdjpy_5d_pct']:+.1f}%) ｜ 米SOX ({market_status['sox_1d_pct']:+.1f}% / 5日{market_status['sox_5d_pct']:+.1f}%) ｜ VIX **{market_status['vix']}**",
+        "# 🇯🇵 AlphaForge-JP v4.0（日本株ブリーフ）",
+        f"📅 **{latest_dt.date()} 引け基準**（更新: {upd_short}｜{len(ds['tickers'])}銘柄×{ds['n_features']}特徴量×6モデル）  ",
+        f"🚦 **地合い**: {reg_short}（現金{rec_cash_pct}%推奨）｜**モデル**: {hlth_short}（RankIC {health['rank_ic_20d']:+.2f}）  ",
+        f"👉 **結論**: **{conclusion_line}**（日経 ¥{market_status['nikkei225']:,.0f} {market_status['nikkei225_1d_pct']:+.1f}%｜ドル円 ¥{market_status['usdjpy']:.2f}｜SOX 5日{market_status['sox_5d_pct']:+.1f}%｜VIX {market_status['vix']}）",
         "",
-        "## 🎯 今日の結論（まずここだけ見ればOK）",
-        f"- **売買アクション ({latest_dt.date()} 引け基準 → 翌営業日寄り付き執行)**: {act_str}",
-        "",
-        "### 🏆 迷ったらこれ！日本株 本命 TOP5（決算地雷回避済み）",
+        "### 🏆 本命 TOP5（100株目安・損切＆利確）",
     ]
     for i_idx, r in enumerate(top5_picks, 1):
-        f_txt = f"PER {r['per']}倍" if r["per"] else "PER -"
-        lines.append(f"{i_idx}. **{r['ticker']} {r['name']}**［{r['sector']} / 評価{r['rank']}位 / 6モデル一致 {r['model_agree']} / ファンダ{r['funda_grade']}({f_txt})］")
-        lines.append(f"   - 100株目安: **約{r['lot_100_man_jpy']:.1f}万円**（終値 ¥{r['close']:,.1f}）｜ 戦術: **{r['entry_tactic']}**")
-        lines.append(f"   - 損切ライン: **¥{r['stop_loss']:,.0f}** ({r['stop_loss_pct']:+.1f}%) ｜ 第1利確: **¥{r['tp1']:,.0f}** ({r['tp1_pct']:+.1f}%) ｜ 本利確: **¥{r['tp2']:,.0f}** ({r['tp2_pct']:+.1f}%)")
+        ew = " ⚠️決算" if r.get("earnings_warn") else ""
+        lines.append(f"{i_idx}. **{r['ticker']} {r['name']}**｜約{r['lot_100_man_jpy']:.1f}万｜評価{r['funda_grade']}｜{r['model_agree']}一致{ew}  ")
+        lines.append(f"　損切 ¥{r['stop_loss']:,.0f} ({r['stop_loss_pct']:+.1f}%) / 利確 ¥{r['tp1']:,.0f}〜¥{r['tp2']:,.0f}（{r['entry_tactic']}）")
 
     lines += [
         "",
-        "### 💰 予算別・100株リアル買い付けシミュレーション（地合いキャッシュ比率込み）",
+        "### 💰 予算別・100株買い付け目安",
     ]
     for b_label, b_txt in budget_plans.items():
-        lines.append(f"- **予算 {b_label}**: {b_txt}")
+        lines.append(f"- **{b_label}**: {b_txt}")
+
+    if sell_rows:
+        sell_txt = " ／ ".join([f"{s['ticker']} {s['name']}（{s['reason']}）" for s in sell_rows])
+    else:
+        sell_txt = "なし（保有銘柄はキープ）"
+
+    top3_strong = " / ".join([s["sector"] for s in strong_sectors[:3]])
+    top3_weak   = " / ".join([s["sector"] for s in weak_sectors[:3]])
+    top3_ng     = " / ".join([f"{w['ticker']} {w['name']}" for w in worst10[:3]])
+    ew_list = [f"{r['ticker']} {r['name']}(保有)" for r in rows if r.get("earnings_warn")] + [f"{w['ticker']} {w['name']}(次点{w['rank']}位)" for w in watch10 if w.get("earnings_warn")]
+    ew_txt = " / ".join(ew_list) if ew_list else "なし"
 
     lines += [
+        "",
+        "### 🔴 売りサイン",
+        f"- {sell_txt}",
+        "",
+        "### 📊 相場1行メモ",
+        f"- **🔥強い業種**: {top3_strong} ／ **❄️弱い業種**: {top3_weak}",
+        f"- **🚫買いNG（空売警戒）**: {top3_ng}",
+        f"- **⚠️決算1週間以内**: {ew_txt}",
+        "",
+        "---",
+        "<details>",
+        "<summary>📋 詳細データを開く（保有10銘柄・業種フロー・空売り警戒10・次点監視10）</summary>",
         "",
         f"## 📋 日本株 現物 1.0x ポートフォリオ全10銘柄（26位以下または損切割れで機械売却）",
         "| 順位 | コード | 銘柄名 | 業種 | 状態 | 比率 | 100株目安 | 終値 | 損切(-2ATR) | 利確1 / 利確2 | ファンダ | 一致 | エントリー戦術 |",
@@ -965,6 +985,7 @@ def main():
     for w in watch10:
         note = "⚠️決算1週間以内" if w["earnings_warn"] else "-"
         lines.append(f"| {w['rank']} | **{w['ticker']}** | {w['name']} | {w['sector']} | {w['alpha_z']:+.2f} | {w['funda_grade']} | {w['lot_100_man_jpy']:.1f}万 | {note} |")
+    lines += ["", "</details>"]
 
     with open(os.path.join(SIGNALS_DIR, "latest.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
