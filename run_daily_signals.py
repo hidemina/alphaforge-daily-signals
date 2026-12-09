@@ -854,12 +854,14 @@ def main():
             "earnings_warn": fm.get("earnings_warn", False),
         })
 
-    # 9. 予算別シミュレーション (30万 / 50万 / 100万 / 300万)
+    # 9. 予算別シミュレーション (10万 / 30万 / 50万 / 70万 / 90万 / 100万)
     budget_plans = {
+        "10万円":  simulate_budget_plan(rows, 100_000, cash_ratio=0.0),
         "30万円":  simulate_budget_plan(rows, 300_000, cash_ratio=rec_cash_pct / 100.0 * 0.5),
         "50万円":  simulate_budget_plan(rows, 500_000, cash_ratio=rec_cash_pct / 100.0 * 0.5),
+        "70万円":  simulate_budget_plan(rows, 700_000, cash_ratio=rec_cash_pct / 100.0 * 0.75),
+        "90万円":  simulate_budget_plan(rows, 900_000, cash_ratio=rec_cash_pct / 100.0 * 0.9),
         "100万円": simulate_budget_plan(rows, 1_000_000, cash_ratio=rec_cash_pct / 100.0),
-        "300万円": simulate_budget_plan(rows, 3_000_000, cash_ratio=rec_cash_pct / 100.0),
     }
 
     # 状態保存
