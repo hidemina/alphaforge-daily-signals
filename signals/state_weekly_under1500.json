@@ -1,0 +1,42 @@
+{
+  "week_key": "2026-W50",
+  "updated_at_jst": "2026-12-10 10:01:44 JST",
+  "prev_positions": {},
+  "positions": {
+    "3697.T": {
+      "name": "SHIFT",
+      "entry_px": 1270.5,
+      "peak_px": 1270.5,
+      "entry_date": "2026-12-10",
+      "half_taken": false
+    },
+    "4418.T": {
+      "name": "JDSC",
+      "entry_px": 1187.0,
+      "peak_px": 1187.0,
+      "entry_date": "2026-12-10",
+      "half_taken": false
+    },
+    "3632.T": {
+      "name": "グリーHD",
+      "entry_px": 556.0,
+      "peak_px": 556.0,
+      "entry_date": "2026-12-10",
+      "half_taken": false
+    },
+    "3668.T": {
+      "name": "コロプラ",
+      "entry_px": 461.0,
+      "peak_px": 461.0,
+      "entry_date": "2026-12-10",
+      "half_taken": false
+    },
+    "2492.T": {
+      "name": "インフォマート",
+      "entry_px": 771.0,
+      "peak_px": 771.0,
+      "entry_date": "2026-12-10",
+      "half_taken": false
+    }
+  }
+}
