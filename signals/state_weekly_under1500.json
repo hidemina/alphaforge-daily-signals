@@ -1,18 +1,18 @@
 {
-  "week_key": "2026-W52",
-  "updated_at_jst": "2026-12-21 16:11:45 JST",
+  "week_key": "2026-W53",
+  "updated_at_jst": "2026-12-28 16:29:35 JST",
   "prev_positions": {
     "3697.T": {
       "name": "SHIFT",
       "entry_px": 1270.5,
-      "peak_px": 1270.5,
+      "peak_px": 1285.5,
       "entry_date": "2026-12-10",
       "half_taken": false
     },
     "3632.T": {
       "name": "グリーHD",
       "entry_px": 556.0,
-      "peak_px": 559.0,
+      "peak_px": 577.0,
       "entry_date": "2026-12-10",
       "half_taken": false
     },
@@ -33,7 +33,7 @@
     "4418.T": {
       "name": "JDSC",
       "entry_px": 1007.0,
-      "peak_px": 1007.0,
+      "peak_px": 1209.0,
       "entry_date": "2026-12-14",
       "half_taken": false
     }
@@ -42,14 +42,14 @@
     "3697.T": {
       "name": "SHIFT",
       "entry_px": 1270.5,
-      "peak_px": 1285.5,
+      "peak_px": 1305.0,
       "entry_date": "2026-12-10",
       "half_taken": false
     },
     "3632.T": {
       "name": "グリーHD",
       "entry_px": 556.0,
-      "peak_px": 577.0,
+      "peak_px": 594.0,
       "entry_date": "2026-12-10",
       "half_taken": false
     },
